@@ -154,7 +154,8 @@ def load_sessions() -> None:
                     and isinstance(v.get("expires"), (int, float)) and v["expires"] > now
                     and v["emp"] in _state["agents"]):
                 _sessions[k] = {"emp": v["emp"], "expires": float(v["expires"]),
-                                "confirmed": bool(v.get("confirmed"))}
+                                "confirmed": bool(v.get("confirmed")),
+                                "viewer": v.get("viewer") if isinstance(v.get("viewer"), str) else None}
     if _sessions:
         log(f"{len(_sessions)} browser sign-in(s) kept across the restart")
 
@@ -1973,7 +1974,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                           "username": a.get("username"), "role": a.get("role")})
             owner = json.dumps(_h("owner:" + s["emp"])[:20])
             return self._page(200, f"<h1>Starting your agent</h1><p>For <span class=who>"
-                                   f"{html.escape(self._name(a))}</span></p>"
+                                   f"{html.escape(self._name(a))}</span>"
+                                   + (" (you are viewing as them)" if s.get("viewer") else "") + "</p>"
                                    "<div class=bar><i></i></div><p id=d>Preparing your workspace</p>"
                                    "<small>The first start takes about a minute.</small>",
                               START_JS % {"owner": owner})
@@ -2014,9 +2016,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/_eca/connect":
             if not s["confirmed"]:
                 return self._send(302, headers={"Location": "/_eca/start"})
+            if s.get("viewer"):
+                return self._page(403, f"<h1>Only {html.escape(self._name(a))} can connect</h1><p>You opened this "
+                                       "agent while viewing as them. The AI sign-in must be their own account, so "
+                                       "it is not available here.</p>")
             return self._connect_page(a)
         if path == "/_eca/connect/stream":
-            if not s["confirmed"]:
+            if not s["confirmed"] or s.get("viewer"):
                 return self._send(401)
             return self._connect_stream(a)
         if path == "/_eca/open":
@@ -2060,7 +2066,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             a = self._agent(s)
             # Only this site's own pages may drive the sign-in box.
             origin = self.headers.get("Origin") or ""
-            if a is None or not s["confirmed"] or origin != f"https://{self.headers.get('Host', '')}":
+            if a is None or not s["confirmed"] or s.get("viewer") or origin != f"https://{self.headers.get('Host', '')}":
                 return self._send(403, b"refused")
             if path.endswith("/start"):
                 try:
@@ -2074,6 +2080,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(409, b"not running")
             c.write(raw[:4096])
             return self._send(204)
+        if path == "/_eca/disconnect-ai" and s.get("viewer"):
+            return self._send(403, b"refused: viewing as")
         if path == "/_eca/disconnect-ai":
             # Disconnect the person's Claude or ChatGPT sign-in from this workspace (review 11-20).
             # ChatGPT: `codex logout` revokes the sign-in at OpenAI, then deletes the file; the engine's
@@ -2212,9 +2220,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                     # Only a form sent from the portal itself counts as confirmed. A link
                                     # (GET), from anywhere, asks first and names the person, so nobody can
                                     # be dropped into someone else's workspace by a link.
-                                    "confirmed": confirmed}
+                                    "confirmed": confirmed,
+                                    # Set when the owner opened this agent while viewing as its leader
+                                    # in the portal (backend INTEL_VIEW_AS_AGENT). Such a session may
+                                    # look and chat, but never connect or disconnect the AI sign-in.
+                                    "viewer": str(identity["viewer"]) if identity.get("viewer") else None}
         save_sessions()
-        log(f"{a['slug']}: signed in from the portal")
+        log(f"{a['slug']}: signed in from the portal" +
+            (f" (opened by {identity['viewer']}, viewing as)" if identity.get("viewer") else ""))
         headers = {"Location": "/_eca/start",
                    "Set-Cookie": f"{COOKIE}={value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={SESSION_HOURS * 3600}"}
         if previous is None or previous["emp"] != emp:
