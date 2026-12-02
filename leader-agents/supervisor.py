@@ -1871,7 +1871,7 @@ const d=document.getElementById('d');let n=0;
 async function tick(){try{const r=await fetch('/_eca/status',{cache:'no-store',credentials:'same-origin'});
 if(r.status===401){location.replace('/_eca/signed-out');return}
 const s=await r.json();if(s.state==='ready'){freshTerminals(s.epoch);
-location.replace(s.claude===false?'/_eca/connect':'/_eca/open');return}
+location.replace(s.claude===false&&!s.viewer?'/_eca/connect':'/_eca/open');return}
 if(s.state==='error'){d.textContent='Something went wrong: '+s.detail+'. Go back to the portal and open your agent again.';return}
 d.textContent=s.detail||'Starting your agent';}catch(e){}
 if(++n<300)setTimeout(tick,1200)}tick();
@@ -1983,7 +1983,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             rt = _runtime.get(a["slug"]) or {}
             state = rt.get("status", "new") if s["confirmed"] else "unconfirmed"
             return self._json(200, {"state": state, "detail": rt.get("notice") or rt.get("detail", ""),
-                                    "epoch": rt.get("epoch", 0),
+                                    "epoch": rt.get("epoch", 0), "viewer": bool(s.get("viewer")),
                                     "claude": claude_signed_in(a) if state == "ready" else None})
         if path == "/_eca/connections":
             if not s["confirmed"]:
@@ -2019,7 +2019,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if s.get("viewer"):
                 return self._page(403, f"<h1>Only {html.escape(self._name(a))} can connect</h1><p>You opened this "
                                        "agent while viewing as them. The AI sign-in must be their own account, so "
-                                       "it is not available here.</p>")
+                                       "it is not available here.</p><a class=btn href=/_eca/open>Open the workspace</a>")
             return self._connect_page(a)
         if path == "/_eca/connect/stream":
             if not s["confirmed"] or s.get("viewer"):
