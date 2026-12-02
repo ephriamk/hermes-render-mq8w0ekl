@@ -60,6 +60,8 @@ def run(sup) -> None:
          "home": str(root / "zzta")}
     B = {"slug": "zztb", "uid": 29992, "port": 9192, "employee_number": "selftest-b", "name": "Self Test B",
          "home": str(root / "zztb")}
+    C = {"slug": "zztc", "uid": 29993, "port": 9193, "employee_number": "selftest-c", "name": "Self Test C",
+         "role": "gm", "home": str(root / "zztc")}
     try:
         time.sleep(3)
         say("INFO", "starting")
@@ -202,10 +204,53 @@ def run(sup) -> None:
         check((sup._runtime.get(A["slug"]) or {}).get("status") == "error",
               "the supervisor refuses to send A's browser to a port held by B")
         sup.signal_as(B, "KILL")
+
+        # ── Claude rehearsal: a full (not bare) Claude-engine workspace, as a new leader gets ──
+        # No ECA token and nobody signs in: it proves the set-up, the plugin, the playbooks and that
+        # Claude's own sign-in program starts. Nothing is sent anywhere; the link is never printed.
+        say("INFO", "Claude rehearsal: starting a full workspace for throwaway account C")
+        sup.ensure_account(C)
+        check(sup.engine(C) == "claude", "account C is on the Claude engine (not in the ChatGPT list)")
+        sup._runtime[C["slug"]] = {"status": "new"}
+        t = threading.Thread(target=sup.start_agent, args=(C,))
+        t.start()
+        t.join(900)
+        rt = sup._runtime.get(C["slug"]) or {}
+        check(rt.get("status") == "ready", f"a full Claude workspace starts ({rt.get('detail') or 'ok'})")
+        got = sup.home_ops(C, [{"op": "exists", "path": f".hermes/plugins/{sup.PROVIDER}"},
+                               {"op": "read", "path": ".hermes/config.yaml"},
+                               {"op": "exists", "path": "AGENTS.md"},
+                               {"op": "exists", "path": ".hermes/SOUL.md"}])
+        cfg = got[1].get("text") or ""
+        check(bool(got[0].get("exists")), "the Claude plugin is installed at the pinned version")
+        check(f"provider: {sup.PROVIDER}" in cfg, "the workspace uses the Claude provider")
+        check("/api/intel/mcp" in cfg, "the ECA data tools are wired in")
+        check("creation_nudge_interval: 0" in cfg and "message_timestamps" in cfg,
+              "standing settings are in (self-review off, message dates on)")
+        check(bool(got[2].get("exists")) and bool(got[3].get("exists")), "the ECA brief and house rules are written")
+        r = sh(C, "ls -1 $HOME/.hermes/skills 2>/dev/null | wc -l")
+        say("INFO", f"skills folders in C's workspace: {r.stdout.strip()}")
+        check(sh(C, "ls /srv/eca/agents/e1036").returncode != 0
+              and sh(C, "cat /srv/eca/agents/e1036/.hermes/.env").returncode != 0,
+              "a brand-new account cannot look into the owner's real workspace")
+        check(sup.claude_signed_in(C) is False, "C is not signed in to Claude (nothing carried over)")
+        sup.connect_start(C, fresh=True)
+        c = sup._connects.get(C["slug"])
+        seen = False
+        for _ in range(60):
+            time.sleep(1)
+            with c.cond:
+                txt = bytes(c.buf).decode("utf-8", "replace")
+            if "https://" in txt:
+                seen = True
+                break
+        check(seen, "Claude's own sign-in program starts and shows its sign-in link (link not printed)")
+        c.close()
+        sup._connects.pop(C["slug"], None)
     except Exception as exc:
         say("FAIL", f"self-test stopped early: {type(exc).__name__}: {str(exc)[:160]}")
     finally:
-        for x in (A, B):
+        for x in (A, B, C):
             try:
                 sup.stop_agent(x, wait=5)
             except Exception:
@@ -217,6 +262,8 @@ def run(sup) -> None:
             for d in ("rt", "tmp", "a"):
                 shutil.rmtree(sup.RUN / d / x["slug"], ignore_errors=True)
         shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(sup.BACKUPS / C["slug"], ignore_errors=True)
+        sup._claude_seen.pop(C["slug"], None)
         for f in ("/tmp/eca-selftest-a.txt", "/dev/shm/eca-selftest-a.txt"):
             try:
                 os.unlink(f)
