@@ -22,6 +22,11 @@
     { name: "Paychex", icon: "i-paychex", group: "Coming soon", desc: "Hours and checks, read only. Admins." },
     { name: "Text messages", icon: "i-message", group: "Coming soon", desc: "Draft follow-up texts for you to approve." }
   ];
+  // Google is wired only through ChatGPT's own apps. On Claude the portal route is switched off, so
+  // a Connect button would lead nowhere: say so instead (found onboarding the first Claude leader, 12-02).
+  if (svc === "Claude") ITEMS.forEach(function (it) {
+    if (it.google) { it.group = "Coming soon"; it.google = false; delete it.action; it.desc += " Not yet available with Claude."; }
+  });
   var ORDER = ["Connected", "Available", "Coming soon"];
   function el(t, c, x) { var e = document.createElement(t); if (c) e.className = c; if (x !== undefined) e.textContent = x; return e; }
   function disconnect(btn) {
