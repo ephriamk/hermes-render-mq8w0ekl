@@ -343,6 +343,13 @@ never link it or quote its address: explain the feature in your own words.
   portal shows them, if any. Pay is confidential: keep it out of anything meant
   for other people unless {name} asks for that.
 
+## Dates
+
+- Each message from {name} begins with its own date and time, Pacific (for example "[Wed 2026-12-02 08:37:00 PST]").
+  That stamp is today. Work out "today", "yesterday", "this month" and "last month" from the stamp on the
+  latest message, never from the day the conversation started. Write the dates you used in the answer
+  (for example "November 1-30, 2026"). If a message has no stamp, call eca_whoami for today's date first.
+
 ## Which tool answers what
 
 - "How is the club doing?" `eca_club_dashboard` (one club) or `eca_all_clubs` (side by side).
@@ -665,7 +672,13 @@ def with_chat_cache(cfg_text: str):
 # on unless switched off) marks playbooks stale and archives them. Found 11-22 to 11-25: ECA's
 # playbooks patched 8+ times, unreviewed, on the leader's AI plan. Owner ruling 11-25: both off.
 # ECA's playbooks change only through the skills pack.
-REVIEW_OFF = {"skills": "  creation_nudge_interval: 0\n", "curator": "  enabled: false\n"}
+REVIEW_OFF = {"skills": "  creation_nudge_interval: 0\n", "curator": "  enabled: false\n",
+              # Each message the person sends carries its own date and time ("[Wed 2026-12-02 08:37:00 PST]").
+              # Without it a chat knows only the day it started: the bot's single long-running chat
+              # (started 11-23) took "last month" on 12-02 to mean October (found 12-02).
+              "gateway": "  message_timestamps:\n    enabled: true\n"}
+# Pacific time for the engine's own clock and those stamps (ECA works in Pacific dates).
+TZ_LINE = "timezone: America/Los_Angeles\n"
 
 
 def with_review_off(cfg_text: str):
@@ -684,6 +697,8 @@ def with_review_off(cfg_text: str):
             continue                          # e.g. `skills: {}` inline: not edited
         else:
             out = out.rstrip("\n") + f"\n{section}:\n" + line
+    if not re.search(r"(?m)^timezone:", out):
+        out = out.rstrip("\n") + "\n" + TZ_LINE
     return None if out == cfg_text else out
 
 
@@ -710,7 +725,8 @@ def _config_text(a: dict, bare: bool) -> str:
             "    headers:\n"
             "      Authorization: \"Bearer ${ECA_GATEWAY_TOKEN}\"\n"
             "    timeout: 120\n" +
-            "skills:\n" + REVIEW_OFF["skills"] + "curator:\n" + REVIEW_OFF["curator"])
+            "skills:\n" + REVIEW_OFF["skills"] + "curator:\n" + REVIEW_OFF["curator"] +
+            "gateway:\n" + REVIEW_OFF["gateway"] + TZ_LINE)
 
 
 # ───────────────────────────── image upgrades ─────────────────────────────
@@ -1162,7 +1178,7 @@ def provision(a: dict, bare: bool = False) -> None:
                 writes[-1]["content"] = quiet
             else:
                 writes.append({"op": "write", "path": cfg, "content": quiet, "mode": 0o600})
-            log(f"{a['slug']}: self-review of playbooks switched off (skills nudge 0, curator off)")
+            log(f"{a['slug']}: standing settings applied (self-review off, message dates on, Pacific time)")
     # The agent's standing brief. Written once, and refreshed when ECA's version of it changes,
     # but only while the copy in the home is still the one ECA wrote (a leader's own edits stay).
     soul_text = SOUL.format(name=a.get("name") or a.get("username") or "this leader",
