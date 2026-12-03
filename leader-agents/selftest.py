@@ -228,6 +228,8 @@ def run(sup) -> None:
         check("creation_nudge_interval: 0" in cfg and "message_timestamps" in cfg,
               "standing settings are in (self-review off, message dates on)")
         check(bool(got[2].get("exists")) and bool(got[3].get("exists")), "the ECA brief and house rules are written")
+        check(f"claude_config_dir: {sup.home_of(C) / '.claude'}" in cfg,
+              "the Claude login folder is C's own, so C's bots can sign in (and never with anyone else's)")
         r = sh(C, "ls -1 $HOME/.hermes/skills 2>/dev/null | wc -l")
         say("INFO", f"skills folders in C's workspace: {r.stdout.strip()}")
         check(sh(C, "ls /srv/eca/agents/e1036").returncode != 0

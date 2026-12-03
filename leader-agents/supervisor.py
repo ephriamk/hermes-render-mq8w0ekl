@@ -703,6 +703,25 @@ def with_review_off(cfg_text: str):
     return None if out == cfg_text else out
 
 
+def with_claude_login(cfg_text: str, claude_dir: str):
+    """The settings with the Claude plugin pointed at this leader's OWN login folder, or None when
+    nothing changes. The plugin refuses a bot (a profile other than the one the gateway started for)
+    that has no login of its own, rather than lend it another profile's; every bot of one leader is
+    that same person, so their own ~/.claude is the right login (found 12-03: Dakota's Payroll bot
+    failed every message with "Sign in to Claude again"). Never points at anyone else's home."""
+    if re.search(r"(?m)^[ \t]+claude_config_dir:", cfg_text):
+        return None                           # already set; left as it is
+    head = re.search(r"(?m)^plugins:[ \t]*(#.*)?\n", cfg_text)
+    if not head:
+        return None                           # no plugins section (or inline form): not edited
+    body = re.search(r"(?ms)^plugins:[^\n]*\n((?:[ \t]+[^\n]*\n|\n)*)", cfg_text)
+    if body and re.search(r"(?m)^  entries:", body.group(1)):
+        return None                           # entries already written by someone else: not edited
+    block = (f"  entries:\n    {PROVIDER}:\n      settings:\n"
+             f"        claude_config_dir: {claude_dir}\n")
+    return cfg_text[:head.end()] + block + cfg_text[head.end():]
+
+
 def _config_text(a: dict, bare: bool) -> str:
     text = ("webapp:\n"
             "  enabled: true\n"
@@ -1101,12 +1120,23 @@ def sync_bots(a: dict) -> None:
         bots = json.loads((r.stdout or "[]").strip().splitlines()[-1] or "[]")
     except Exception as exc:
         log(f"{a['slug']}: could not list the bots ({type(exc).__name__})"); return
+    if engine(a) == "claude":
+        try:
+            text = home_ops(a, [{"op": "read", "path": ".hermes/config.yaml"}])[0].get("text") or ""
+            new = with_claude_login(text, str(home_of(a) / ".claude"))
+            if new and home_ops(a, [{"op": "write", "path": ".hermes/config.yaml", "content": new,
+                                     "mode": 0o600}])[0].get("ok"):
+                log(f"{a['slug']}: Claude login folder set in the settings, so new bots have it")
+        except Exception as exc:
+            log(f"{a['slug']}: could not set the Claude login folder ({type(exc).__name__})")
     for b in bots:
         try:
             cfg = f".hermes/profiles/{b}/config.yaml"
             text = home_ops(a, [{"op": "read", "path": cfg}])[0].get("text") or ""
             new = with_chat_cache(text) or text
             new = with_review_off(new) or new
+            if engine(a) == "claude":
+                new = with_claude_login(new, str(home_of(a) / ".claude")) or new
             notes = []
             if new != text:
                 if not home_ops(a, [{"op": "write", "path": cfg, "content": new, "mode": 0o600}])[0].get("ok"):
