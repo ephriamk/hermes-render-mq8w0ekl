@@ -230,6 +230,28 @@ def run(sup) -> None:
         check(bool(got[2].get("exists")) and bool(got[3].get("exists")), "the ECA brief and house rules are written")
         check(f"claude_config_dir: {sup.home_of(C) / '.claude'}" in cfg,
               "the Claude login folder is C's own, so C's bots can sign in (and never with anyone else's)")
+        # A bot rehearsal: a bot made earlier holds an old data key and no Claude login setting.
+        # After the bring-in-line step it must hold its owner's current key and own login folder,
+        # and a schedule saved only in the bot must count as a scheduled job.
+        bot_cfg = "\n".join(ln for ln in cfg.splitlines() if "claude_config_dir" not in ln) + "\n"
+        sup.home_ops(C, [{"op": "write", "path": ".hermes/.env", "content": "ECA_GATEWAY_TOKEN=selftest-current\n", "mode": 0o600},
+                         {"op": "write", "path": ".hermes/profiles/zzbot/config.yaml", "content": bot_cfg, "mode": 0o600},
+                         {"op": "write", "path": ".hermes/profiles/zzbot/.env",
+                          "content": "OTHER=kept\nECA_GATEWAY_TOKEN=selftest-old\n", "mode": 0o600}])
+        sup._jobs_seen.pop(C["slug"], None)
+        check(sup.has_scheduled_jobs(C) is False, "(set-up) C has no scheduled jobs yet")
+        sup.sync_bots(C)
+        bot = sup.home_ops(C, [{"op": "read", "path": ".hermes/profiles/zzbot/.env"},
+                               {"op": "read", "path": ".hermes/profiles/zzbot/config.yaml"}])
+        benv = (bot[0].get("text") or "").splitlines()
+        check("ECA_GATEWAY_TOKEN=selftest-current" in benv and "ECA_GATEWAY_TOKEN=selftest-old" not in benv
+              and "OTHER=kept" in benv, "a bot gets its owner's current data key (its other settings kept)")
+        check(f"claude_config_dir: {sup.home_of(C) / '.claude'}" in (bot[1].get("text") or ""),
+              "a bot gets its owner's own Claude login folder")
+        sup.home_ops(C, [{"op": "write", "path": ".hermes/profiles/zzbot/cron/jobs.json", "mode": 0o600,
+                          "content": json.dumps({"jobs": [{"id": "x", "enabled": True}]})}])
+        sup._jobs_seen.pop(C["slug"], None)
+        check(sup.has_scheduled_jobs(C) is True, "a schedule saved in a bot counts, so the workspace returns after a deploy")
         r = sh(C, "ls -1 $HOME/.hermes/skills 2>/dev/null | wc -l")
         say("INFO", f"skills folders in C's workspace: {r.stdout.strip()}")
         check(sh(C, "ls /srv/eca/agents/e1036").returncode != 0

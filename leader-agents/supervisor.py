@@ -2356,11 +2356,26 @@ def has_scheduled_jobs(a: dict) -> bool:
         return hit[1]
     value = False
     try:
-        text = home_ops(a, [{"op": "read", "path": ".hermes/cron/jobs.json"}])[0].get("text") or ""
-        data = json.loads(text) if text.strip() else []
-        jobs = data.get("jobs", []) if isinstance(data, dict) else data
-        value = any(isinstance(j, dict) and j.get("enabled", True) and not j.get("paused_at")
-                    and j.get("state") not in ("paused", "completed", "error") for j in jobs)
+        # The main agent's schedule and every bot's: a bot keeps its own jobs file, and a schedule
+        # saved in a bot must bring the workspace back after a deploy too (missed until 12-07).
+        paths = [".hermes/cron/jobs.json"]
+        try:
+            r = run_as(a, [PY, "-I", "-c", LIST_BOTS], timeout=60)
+            paths += [f".hermes/profiles/{b}/cron/jobs.json"
+                      for b in json.loads((r.stdout or "[]").strip().splitlines()[-1] or "[]")]
+        except Exception:
+            pass                               # the main schedule is still checked
+        for res in home_ops(a, [{"op": "read", "path": p} for p in paths]):
+            text = res.get("text") or ""
+            try:
+                data = json.loads(text) if text.strip() else []
+            except ValueError:
+                continue
+            jobs = data.get("jobs", []) if isinstance(data, dict) else data
+            if any(isinstance(j, dict) and j.get("enabled", True) and not j.get("paused_at")
+                   and j.get("state") not in ("paused", "completed", "error") for j in jobs):
+                value = True
+                break
     except Exception:
         value = False
     _jobs_seen[a["slug"]] = (now, value)
