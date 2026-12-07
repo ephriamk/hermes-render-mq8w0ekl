@@ -1111,6 +1111,22 @@ print(json.dumps(out))
 '''
 
 
+def set_claude_login(a: dict) -> None:
+    """Point the main settings at this leader's own Claude login folder, so a bot made later (a
+    copy of them) starts with it. Run at every start AND right after the plugin is first
+    installed: on a first start the plugins section does not exist until then (self-test 12-07)."""
+    if engine(a) != "claude":
+        return
+    try:
+        text = home_ops(a, [{"op": "read", "path": ".hermes/config.yaml"}])[0].get("text") or ""
+        new = with_claude_login(text, str(home_of(a) / ".claude"))
+        if new and home_ops(a, [{"op": "write", "path": ".hermes/config.yaml", "content": new,
+                                 "mode": 0o600}])[0].get("ok"):
+            log(f"{a['slug']}: Claude login folder set in the settings, so new bots have it")
+    except Exception as exc:
+        log(f"{a['slug']}: could not set the Claude login folder ({type(exc).__name__})")
+
+
 def sync_bots(a: dict) -> None:
     """Bring every bot in line with the main agent: the chat limits and self-review switches in its
     settings, and ECA's current playbooks. A bot is a copy taken when it was made; without this a
@@ -1120,15 +1136,7 @@ def sync_bots(a: dict) -> None:
         bots = json.loads((r.stdout or "[]").strip().splitlines()[-1] or "[]")
     except Exception as exc:
         log(f"{a['slug']}: could not list the bots ({type(exc).__name__})"); return
-    if engine(a) == "claude":
-        try:
-            text = home_ops(a, [{"op": "read", "path": ".hermes/config.yaml"}])[0].get("text") or ""
-            new = with_claude_login(text, str(home_of(a) / ".claude"))
-            if new and home_ops(a, [{"op": "write", "path": ".hermes/config.yaml", "content": new,
-                                     "mode": 0o600}])[0].get("ok"):
-                log(f"{a['slug']}: Claude login folder set in the settings, so new bots have it")
-        except Exception as exc:
-            log(f"{a['slug']}: could not set the Claude login folder ({type(exc).__name__})")
+    set_claude_login(a)
     # The ECA data key. A bot's .env is a copy taken when the bot was made, and the key is reissued
     # at every sign-in from the portal, so after a restart an older bot connected with a dead key
     # and got no ECA tools ("the tools aren't registered", found 12-07). Same person, same key.
@@ -1275,6 +1283,7 @@ def provision(a: dict, bare: bool = False) -> None:
         run_as(a, [HERMES, "plugins", "install", PLUGIN, "--ref", PLUGIN_REF, "--yes-deps", "--enable"], timeout=300)
         if not home_ops(a, [{"op": "exists", "path": plugin_dir}])[0].get("exists"):
             raise RuntimeError("the Claude plugin did not install")
+        set_claude_login(a)
     a["provisioned"] = True
     a["engine"] = eng
     if not bare:
