@@ -1129,8 +1129,26 @@ def sync_bots(a: dict) -> None:
                 log(f"{a['slug']}: Claude login folder set in the settings, so new bots have it")
         except Exception as exc:
             log(f"{a['slug']}: could not set the Claude login folder ({type(exc).__name__})")
+    # The ECA data key. A bot's .env is a copy taken when the bot was made, and the key is reissued
+    # at every sign-in from the portal, so after a restart an older bot connected with a dead key
+    # and got no ECA tools ("the tools aren't registered", found 12-07). Same person, same key.
+    try:
+        main_env = home_ops(a, [{"op": "read", "path": ".hermes/.env"}])[0].get("text") or ""
+        key_line = next((ln for ln in main_env.splitlines() if ln.startswith("ECA_GATEWAY_TOKEN=")), "")
+    except Exception:
+        key_line = ""
     for b in bots:
         try:
+            if key_line:
+                benv = f".hermes/profiles/{b}/.env"
+                btext = home_ops(a, [{"op": "read", "path": benv}])[0].get("text") or ""
+                if key_line not in btext.splitlines():
+                    lines = [ln for ln in btext.splitlines() if not ln.startswith("ECA_GATEWAY_TOKEN=")]
+                    lines.append(key_line)
+                    if not home_ops(a, [{"op": "write", "path": benv, "content": "\n".join(lines) + "\n",
+                                         "mode": 0o600}])[0].get("ok"):
+                        raise RuntimeError("data key not written")
+                    log(f"{a['slug']}: bot {b}: ECA data key brought up to date")
             cfg = f".hermes/profiles/{b}/config.yaml"
             text = home_ops(a, [{"op": "read", "path": cfg}])[0].get("text") or ""
             new = with_chat_cache(text) or text
