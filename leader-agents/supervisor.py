@@ -714,12 +714,33 @@ def with_claude_login(cfg_text: str, claude_dir: str):
     head = re.search(r"(?m)^plugins:[ \t]*(#.*)?\n", cfg_text)
     if not head:
         return None                           # no plugins section (or inline form): not edited
+    line = f"claude_config_dir: {claude_dir}\n"
     body = re.search(r"(?ms)^plugins:[^\n]*\n((?:[ \t]+[^\n]*\n|\n)*)", cfg_text)
-    if body and re.search(r"(?m)^  entries:", body.group(1)):
-        return None                           # entries already written by someone else: not edited
-    block = (f"  entries:\n    {PROVIDER}:\n      settings:\n"
-             f"        claude_config_dir: {claude_dir}\n")
-    return cfg_text[:head.end()] + block + cfg_text[head.end():]
+    start, text = body.start(1), body.group(1)
+
+    def put(at: int, block: str) -> str:
+        return cfg_text[:start + at] + block + cfg_text[start + at:]
+
+    entries = re.search(r"(?m)^  entries:[ \t]*(#.*)?\n", text)
+    if not entries:
+        if re.search(r"(?m)^  entries:", text):
+            return None                       # `entries: {}` inline: not edited
+        return put(0, f"  entries:\n    {PROVIDER}:\n      settings:\n        {line}")
+    ebody = re.match(r"(?:[ \t]{4,}[^\n]*\n|\n)*", text[entries.end():])
+    es, etext = entries.end(), ebody.group(0)
+    mine = re.search(rf"(?m)^    {re.escape(PROVIDER)}:[ \t]*(#.*)?\n", etext)
+    if not mine:
+        if re.search(rf"(?m)^    {re.escape(PROVIDER)}:", etext):
+            return None                       # inline form: not edited
+        return put(es, f"    {PROVIDER}:\n      settings:\n        {line}")
+    mbody = re.match(r"(?:[ \t]{6,}[^\n]*\n|\n)*", etext[mine.end():])
+    ms, mtext = es + mine.end(), mbody.group(0)
+    settings = re.search(r"(?m)^      settings:[ \t]*(#.*)?\n", mtext)
+    if not settings:
+        if re.search(r"(?m)^      settings:", mtext):
+            return None                       # inline form: not edited
+        return put(ms, f"      settings:\n        {line}")
+    return put(ms + settings.end(), f"        {line}")
 
 
 def _config_text(a: dict, bare: bool) -> str:
@@ -1163,6 +1184,9 @@ def sync_bots(a: dict) -> None:
             new = with_review_off(new) or new
             if engine(a) == "claude":
                 new = with_claude_login(new, str(home_of(a) / ".claude")) or new
+                if "claude_config_dir:" not in new:
+                    log(f"{a['slug']}: bot {b}: WARNING could not set the Claude login folder "
+                        "(settings in a form this does not edit); this bot will ask to sign in again")
             notes = []
             if new != text:
                 if not home_ops(a, [{"op": "write", "path": cfg, "content": new, "mode": 0o600}])[0].get("ok"):
